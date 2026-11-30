@@ -1825,5 +1825,14 @@ boot();
 
 
 </script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/topbest/sw.js")
+      .then(() => console.log("BARGY Beat Studio: SW registered"))
+      .catch(error => console.error("SW error:", error));
+  });
+}
+</script>
 </body>
 </html>
