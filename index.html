@@ -940,7 +940,13 @@ let silentEl = null;
 function ensureAudio() {
   if (!AC) {
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-    const C = window.AudioContext || window.webkitAudioContext; AC = new C({ latencyHint: 'interactive' }); eng = new Engine(AC, P, true);
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) throw new Error('Web Audio API is not supported');
+    // A balanced buffer is more tolerant of Android scheduling jitter than the
+    // smallest interactive buffer, while keeping instrument response usable.
+    try { AC = new C({ latencyHint: 'balanced' }); }
+    catch (_) { AC = new C(); }
+    eng = new Engine(AC, P, true);
     // older iOS: a silent <audio> element makes Web Audio ignore the ringer switch
     if (!navigator.audioSession && /iP(hone|ad|od)/.test(navigator.userAgent)) {
       try { const sr = 8000, n = 800, d = new DataView(new ArrayBuffer(44 + n * 2)); const w = (o, s) => { for (let i = 0; i < s.length; i++) d.setUint8(o + i, s.charCodeAt(i)); };
@@ -948,11 +954,11 @@ function ensureAudio() {
         silentEl = new Audio(URL.createObjectURL(new Blob([d.buffer], { type: 'audio/wav' }))); silentEl.loop = true; silentEl.play().catch(() => {}); } catch (e) {}
     }
   }
-  if (AC.state !== 'running') AC.resume();
+  if (AC.state !== 'running') AC.resume().catch(() => {});
   return AC;
 }
-['pointerdown', 'touchend'].forEach(ev => document.addEventListener(ev, () => { if (AC && AC.state !== 'running') AC.resume(); if (silentEl && silentEl.paused) silentEl.play().catch(() => {}); }, true));
-document.addEventListener('visibilitychange', () => { if (!document.hidden && AC && AC.state !== 'running') AC.resume(); });
+['pointerdown', 'touchend'].forEach(ev => document.addEventListener(ev, () => { if (AC && AC.state !== 'running') AC.resume().catch(() => {}); if (silentEl && silentEl.paused) silentEl.play().catch(() => {}); }, true));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && AC && AC.state !== 'running') AC.resume().catch(() => {}); });
 
 /* ---------- live notes (held keys) ---------- */
 function liveOn(ti, midi, vel) {
@@ -969,9 +975,13 @@ function preview(ti, midi) { ensureAudio(); eng.note(ti, midi, AC.currentTime + 
 
 /* ---------- transport ---------- */
 let schedTimer = 0;
+let playStarting = false;
 function currentPatIdx() { return P.mode === 'song' ? (P.song[TR.songIdx] != null ? P.song[TR.songIdx] : P.cur) : P.cur; }
 function schedule() {
-  if (!TR.playing) return; const horizon = AC.currentTime + 0.16;
+  if (!TR.playing || !AC || AC.state !== 'running') return;
+  // Keep a little more audio queued so short Android main-thread stalls do not
+  // immediately turn into gaps in the output stream.
+  const horizon = AC.currentTime + 0.25;
   while (TR.nextTime < horizon) {
     const sd = stepDur(P), t = TR.nextTime;
     if (TR.countIn > 0) { const k = 16 - TR.countIn; if (k % 4 === 0) eng.click(t, k === 0); TR.countIn--; TR.nextTime += sd; TR.queue.push({ time: t, pat: -1, step: 0, cnt: true }); continue; }
@@ -987,11 +997,25 @@ function schedule() {
     if (TR.endAt && TR.nextTime > TR.endAt + 0.001) break;
   }
 }
-function play() {
-  ensureAudio(); if (TR.playing) { pause(); return; }
-  TR.playing = true; TR.endAt = 0; TR.nextTime = AC.currentTime + 0.12; TR.queue.length = 0; TR.cur = null;
-  if (TR.rec && TR.patStep === 0 && TR.songIdx === 0) TR.countIn = 16;
-  clearInterval(schedTimer); schedTimer = setInterval(schedule, 25); schedule(); updateTransport();
+async function play() {
+  ensureAudio();
+  if (TR.playing) { pause(); return; }
+  if (playStarting) return;
+  playStarting = true;
+  try {
+    // Resume from the Play-button gesture before calculating the audio timeline.
+    if (AC.state !== 'running') await AC.resume();
+    if (AC.state !== 'running') throw new Error('AudioContext did not resume');
+    TR.playing = true; TR.endAt = 0; TR.nextTime = AC.currentTime + 0.12; TR.queue.length = 0; TR.cur = null;
+    if (TR.rec && TR.patStep === 0 && TR.songIdx === 0) TR.countIn = 16;
+    clearInterval(schedTimer); schedTimer = setInterval(schedule, 25); schedule(); updateTransport();
+  } catch (e) {
+    TR.playing = false;
+    clearInterval(schedTimer);
+    toast(T('Audio could not start. Tap Play again.', 'Не удалось запустить звук. Нажми Play ещё раз.'), 3000);
+  } finally {
+    playStarting = false;
+  }
 }
 function pause() { TR.playing = false; clearInterval(schedTimer); panic(); updateTransport(); U.dirtyView = true; }
 function stopAll() { if (TR.playing) panic(); TR.playing = false; clearInterval(schedTimer); TR.patStep = 0; TR.songIdx = 0; TR.queue.length = 0; TR.cur = null; TR.countIn = 0; TR.endAt = 0; updateTransport(); U.dirtyView = true; }
@@ -1805,8 +1829,13 @@ function newDemoKeep(pr) { snapshot(); const keep = U.undo.slice(); setProject(p
 /* ============================================================
    BARGY BEAT STUDIO — boot
    ============================================================ */
-function frame() {
+let lastVisualFrame = 0;
+function frame(now) {
   requestAnimationFrame(frame);
+  // Reducing continuous canvas redraws to 30 fps during playback leaves more
+  // main-thread time for the Web Audio scheduler on mid-range Android devices.
+  if (TR.playing && now - lastVisualFrame < 33) return;
+  lastVisualFrame = now;
   if (U.tab === 'roll') { if (R.dirty || TR.playing) { drawRoll(); R.dirty = false; } }
   else if (U.tab === 'keys') { if (K.dirty || TR.playing) { drawKeys(); K.dirty = false; } }
   else if (U.tab === 'mix') meterTick(); else if (U.tab === 'song') songTick();
