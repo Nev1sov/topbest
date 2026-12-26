@@ -1971,6 +1971,69 @@ boot();
 
 
 </script>
+  <script>
+(() => {
+    const APP_ORIGIN = 'https://nev1sov.github.io';
+    let nativePort = null;
+
+    window.addEventListener('message', (event) => {
+        if (event.origin !== APP_ORIGIN) return;
+
+        const port = event.ports && event.ports[0];
+        if (!port) return;
+
+        let message;
+
+        try {
+            message = JSON.parse(event.data);
+        } catch (error) {
+            return;
+        }
+
+        if (message.type !== 'bargy_native_ready') return;
+
+        nativePort = port;
+
+        port.onmessage = (nativeEvent) => {
+            let response;
+
+            try {
+                response = JSON.parse(nativeEvent.data);
+            } catch (error) {
+                return;
+            }
+
+            if (response.type === 'bargy_native_ack') {
+                const notice = document.createElement('div');
+
+                notice.textContent = 'Android connection established';
+
+                notice.style.cssText =
+                    'position:fixed;z-index:999999;bottom:24px;' +
+                    'left:50%;transform:translateX(-50%);' +
+                    'background:#16a34a;color:white;padding:12px 18px;' +
+                    'border-radius:12px;font-size:14px;' +
+                    'font-weight:600;';
+
+                document.body.appendChild(notice);
+
+                setTimeout(() => notice.remove(), 3000);
+
+                console.log('[BARGY] Native connection confirmed.');
+            }
+        };
+
+        if (typeof port.start === 'function') {
+            port.start();
+        }
+
+        port.postMessage(JSON.stringify({
+            type: 'bargy_web_ready',
+            version: 1
+        }));
+    });
+})();
+</script>
 <script>
 // Service worker: registered with updateViaCache:"none" so a new sw.js is always fetched from the network; update is checked on every return to the app.
 if ("serviceWorker" in navigator) {
