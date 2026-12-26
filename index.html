@@ -1807,6 +1807,8 @@ function renderFile() {
   const lc = el('div', 'card'); lc.appendChild(el('h3', null, T('Language', 'Язык'))); const ls = el('div', 'seg'); [['en', 'English'], ['ru', 'Русский']].forEach(([k, n]) => { const b = el('button', U.lang === k ? 'on' : '', n); b.onclick = () => { U.lang = k; try { localStorage.setItem('pocketstudio.lang', k); } catch (e) {} applyLang(); renderAll(); showTab('file'); }; ls.appendChild(b); }); lc.appendChild(ls); box.appendChild(lc);
 }
 function applyLang() {
+  document.documentElement.lang = U.lang;
+
   $('#splash p').innerHTML = T('Create beats, melodies and full tracks. Shape your sound and export WAV, MP3 or MIDI.', 'Создавай биты, мелодии и полноценные треки. Формируй своё звучание и экспортируй музыку в WAV, MP3 или MIDI.');
   $('#splashGo').textContent = T('OPEN STUDIO', 'ОТКРЫТЬ СТУДИЮ');
   $('#shX').textContent = T('Done', 'Готово');
