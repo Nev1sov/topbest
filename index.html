@@ -1973,92 +1973,67 @@ boot();
 </script>
   
 
+
 <script>
 (() => {
     const APP_ORIGIN = 'android-app://nev1sov.github.io';
 
     let nativePort = null;
-    let eventCount = 0;
-    let ackReceived = false;
+    let handshakeReady = false;
     let ackTimer = null;
-    let initialTimer = null;
-    let history = [];
 
-    const panel = document.createElement('div');
-    panel.style.cssText = `
-        position:fixed;
-        z-index:999999;
-        left:8px;
-        right:8px;
-        bottom:calc(72px + env(safe-area-inset-bottom, 0px));
-        max-width:520px;
-        max-height:35vh;
-        overflow:auto;
-        white-space:pre-wrap;
-        overflow-wrap:anywhere;
-        margin:auto;
-        padding:13px 16px;
-        border-radius:12px;
-        background:#334155;
-        color:white;
-        font:600 12px monospace;
-        box-shadow:0 4px 16px rgba(0,0,0,.4);
-    `;
-    document.body.appendChild(panel);
-
-    function show(message, color) {
-        panel.textContent = message +
-            (history.length ? "\n\n" + history.join("\n---\n") : "");
-        panel.style.background = color || '#334155';
-    }
-
-    function log(message) {
-        history.unshift(message);
-        history = history.slice(0, 4);
-    }
+    const messageListeners = new Set();
 
     function parseMessage(data) {
         if (data && typeof data === 'object') return data;
         if (typeof data === 'string') {
-            try { return JSON.parse(data); } catch (e) {}
+            try {
+                return JSON.parse(data);
+            } catch (error) {
+                console.warn('BARGY: Invalid native message.');
+            }
         }
         return null;
     }
 
-    show('STEP 0: Diagnostic script loaded. Waiting for Android MessagePort...');
+    function sendToNative(message) {
+        if (!handshakeReady || !nativePort) return false;
+
+        try {
+            const payload = typeof message === 'string'
+                ? message
+                : JSON.stringify(message);
+
+            if (typeof payload !== 'string') return false;
+
+            nativePort.postMessage(payload);
+            return true;
+        } catch (error) {
+            console.warn('BARGY: Native message failed.', error);
+            return false;
+        }
+    }
+
+    // Public bridge for future native features, including rewarded ads.
+    window.__bargyNativeBridge = {
+        isReady: () => handshakeReady,
+        send: sendToNative,
+        onMessage: (callback) => {
+            if (typeof callback !== 'function') return () => {};
+
+            messageListeners.add(callback);
+
+            return () => messageListeners.delete(callback);
+        }
+    };
 
     window.addEventListener('message', (event) => {
-        eventCount++;
-
-        const origin = event.origin || '(empty)';
-        const ports = event.ports ? event.ports.length : 0;
-        const raw = typeof event.data === 'string'
-            ? event.data
-            : (() => {
-                try { return JSON.stringify(event.data); }
-                catch (e) { return String(event.data); }
-            })();
-
-        log(
-            'WINDOW EVENT #' + eventCount +
-            '\nOrigin: ' + origin +
-            '\nPorts: ' + ports +
-            '\nData: ' + (raw || '(empty)')
-        );
-
-        if (origin !== APP_ORIGIN) return;
-
-        clearTimeout(initialTimer);
-
-        if (nativePort) {
-            show('ANDROID EVENT RECEIVED AGAIN. MessagePort IS ALREADY CONNECTED.', '#b45309');
-            return;
-        }
+        if (event.origin !== APP_ORIGIN || nativePort) return;
 
         const port = event.ports && event.ports[0];
 
         if (!port) {
-            show('ERROR: Android event received, but MessagePort is missing.', '#b45309');
+            console.warn('BARGY: Android MessagePort is missing.');
             return;
         }
 
@@ -2066,28 +2041,29 @@ boot();
 
         port.onmessage = (nativeEvent) => {
             const response = parseMessage(nativeEvent.data);
-            const responseText = typeof nativeEvent.data === 'string'
-                ? nativeEvent.data
-                : JSON.stringify(nativeEvent.data);
 
-            log('MESSAGE ON PORT: ' + (responseText || '(empty)'));
+            if (!response) return;
 
-            if (!response) {
-                show('ERROR: Port message is not valid JSON:\n' + responseText, '#b45309');
+            if (
+                response.type === 'bargy_native_ack' &&
+                response.version === 1
+            ) {
+                handshakeReady = true;
+                clearTimeout(ackTimer);
                 return;
             }
 
-            if (response.type === 'bargy_native_ack' && response.version === 1) {
-                ackReceived = true;
-                clearTimeout(ackTimer);
-                show('SUCCESS: FULL POSTMESSAGE HANDSHAKE COMPLETED!', '#15803d');
-            } else {
-                show('PORT MESSAGE RECEIVED: ' + (response.type || '(no type)'), '#b45309');
-            }
+            messageListeners.forEach((callback) => {
+                try {
+                    callback(response);
+                } catch (error) {
+                    console.error('BARGY: Native message handler failed.', error);
+                }
+            });
         };
 
         port.onmessageerror = () => {
-            show('ERROR: MessagePort decoding error.', '#b45309');
+            console.warn('BARGY: MessagePort decoding error.');
         };
 
         if (typeof port.start === 'function') {
@@ -2100,34 +2076,19 @@ boot();
                 version: 1
             }));
 
-            show('STEP 2: bargy_web_ready SENT. Waiting for Android ACK...', '#b45309');
-
             ackTimer = setTimeout(() => {
-                if (!ackReceived) {
-                    show(
-                        'ERROR: Web response was sent, but Android ACK did not arrive within 8 seconds.',
-                        '#b45309'
-                    );
+                if (!handshakeReady) {
+                    console.warn('BARGY: Android ACK was not received.');
                 }
             }, 8000);
 
         } catch (error) {
-            show('ERROR SENDING WEB RESPONSE: ' + error.message, '#b45309');
+            console.error('BARGY: Failed to initialize native connection.', error);
         }
     }, true);
-
-    initialTimer = setTimeout(() => {
-        if (eventCount === 0) {
-            show(
-                'RESULT: ZERO WINDOW MESSAGE EVENTS RECEIVED.\nAndroid has not delivered any window message.',
-                '#b45309'
-            );
-        } else if (!nativePort) {
-            show('WINDOW EVENT RECEIVED, BUT ANDROID MessagePort WAS NOT CONNECTED.', '#b45309');
-        }
-    }, 15000);
 })();
 </script>
+
 
   
 <script>
