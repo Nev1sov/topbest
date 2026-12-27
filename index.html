@@ -1972,14 +1972,17 @@ boot();
 
 </script>
   
+
 <script>
 (() => {
-    const APP_ORIGIN = 'https://nev1sov.github.io';
+    const APP_ORIGIN = 'android-app://nev1sov.github.io';
 
     let nativePort = null;
     let eventCount = 0;
     let ackReceived = false;
     let ackTimer = null;
+    let initialTimer = null;
+    let history = [];
 
     const panel = document.createElement('div');
     panel.style.cssText = `
@@ -2001,14 +2004,11 @@ boot();
         font:600 12px monospace;
         box-shadow:0 4px 16px rgba(0,0,0,.4);
     `;
-
     document.body.appendChild(panel);
 
-    let history = [];
-
     function show(message, color) {
-        panel.textContent =
-            message + (history.length ? '\n\n' + history.join('\n---\n') : '');
+        panel.textContent = message +
+            (history.length ? "\n\n" + history.join("\n---\n") : "");
         panel.style.background = color || '#334155';
     }
 
@@ -2017,82 +2017,72 @@ boot();
         history = history.slice(0, 4);
     }
 
-    show('STEP 0: Diagnostic script loaded. Listening for ALL window messages.');
+    function parseMessage(data) {
+        if (data && typeof data === 'object') return data;
+        if (typeof data === 'string') {
+            try { return JSON.parse(data); } catch (e) {}
+        }
+        return null;
+    }
+
+    show('STEP 0: Diagnostic script loaded. Waiting for Android MessagePort...');
 
     window.addEventListener('message', (event) => {
         eventCount++;
 
-        let raw;
-        let message = null;
-
-        try {
-            raw = typeof event.data === 'string'
-                ? event.data
-                : JSON.stringify(event.data);
-        } catch (error) {
-            raw = String(event.data);
-        }
-
-        try {
-            message = typeof event.data === 'string'
-                ? JSON.parse(event.data)
-                : event.data;
-        } catch (error) {}
-
-        const type = message && typeof message === 'object'
-            ? (message.type || '(no type)')
-            : '(not JSON)';
-
         const origin = event.origin || '(empty)';
         const ports = event.ports ? event.ports.length : 0;
+        const raw = typeof event.data === 'string'
+            ? event.data
+            : (() => {
+                try { return JSON.stringify(event.data); }
+                catch (e) { return String(event.data); }
+            })();
 
         log(
-            'EVENT #' + eventCount +
+            'WINDOW EVENT #' + eventCount +
             '\nOrigin: ' + origin +
-            '\nType: ' + type +
             '\nPorts: ' + ports +
-            '\nData: ' + String(raw).slice(0, 180)
+            '\nData: ' + (raw || '(empty)')
         );
 
-        show('WINDOW MESSAGE RECEIVED', '#b45309');
+        if (origin !== APP_ORIGIN) return;
 
-        if (!message || message.type !== 'bargy_native_ready') {
-            return;
-        }
+        clearTimeout(initialTimer);
 
-        if (origin !== APP_ORIGIN) {
-            show('ERROR: Native message received from unexpected origin: ' + origin, '#b45309');
+        if (nativePort) {
+            show('ANDROID EVENT RECEIVED AGAIN. MessagePort IS ALREADY CONNECTED.', '#b45309');
             return;
         }
 
         const port = event.ports && event.ports[0];
 
         if (!port) {
-            show('ERROR: bargy_native_ready received, but no MessagePort was supplied.', '#b45309');
+            show('ERROR: Android event received, but MessagePort is missing.', '#b45309');
             return;
         }
 
         nativePort = port;
 
         port.onmessage = (nativeEvent) => {
-            let response;
-            let responseRaw = String(nativeEvent.data);
+            const response = parseMessage(nativeEvent.data);
+            const responseText = typeof nativeEvent.data === 'string'
+                ? nativeEvent.data
+                : JSON.stringify(nativeEvent.data);
 
-            try {
-                response = JSON.parse(responseRaw);
-            } catch (error) {
-                show('PORT MESSAGE RECEIVED, BUT NOT VALID JSON:\n' + responseRaw.slice(0, 180), '#b45309');
+            log('MESSAGE ON PORT: ' + (responseText || '(empty)'));
+
+            if (!response) {
+                show('ERROR: Port message is not valid JSON:\n' + responseText, '#b45309');
                 return;
             }
 
-            log('PORT MESSAGE:\n' + responseRaw.slice(0, 180));
-
-            if (response.type === 'bargy_native_ack') {
+            if (response.type === 'bargy_native_ack' && response.version === 1) {
                 ackReceived = true;
                 clearTimeout(ackTimer);
                 show('SUCCESS: FULL POSTMESSAGE HANDSHAKE COMPLETED!', '#15803d');
             } else {
-                show('PORT MESSAGE RECEIVED: ' + response.type, '#b45309');
+                show('PORT MESSAGE RECEIVED: ' + (response.type || '(no type)'), '#b45309');
             }
         };
 
@@ -2114,7 +2104,10 @@ boot();
 
             ackTimer = setTimeout(() => {
                 if (!ackReceived) {
-                    show('ERROR: No Android ACK received after 8 seconds.', '#b45309');
+                    show(
+                        'ERROR: Web response was sent, but Android ACK did not arrive within 8 seconds.',
+                        '#b45309'
+                    );
                 }
             }, 8000);
 
@@ -2123,21 +2116,19 @@ boot();
         }
     }, true);
 
-    setTimeout(() => {
+    initialTimer = setTimeout(() => {
         if (eventCount === 0) {
             show(
-                'RESULT: ZERO WINDOW MESSAGE EVENTS RECEIVED.\nAndroid has not delivered any window message to this page.',
+                'RESULT: ZERO WINDOW MESSAGE EVENTS RECEIVED.\nAndroid has not delivered any window message.',
                 '#b45309'
             );
-        } else {
-            show(
-                'RESULT: ' + eventCount + ' WINDOW MESSAGE EVENT(S) RECEIVED.\nCheck the event details below.',
-                '#b45309'
-            );
+        } else if (!nativePort) {
+            show('WINDOW EVENT RECEIVED, BUT ANDROID MessagePort WAS NOT CONNECTED.', '#b45309');
         }
     }, 15000);
 })();
 </script>
+
   
 <script>
 // Service worker: registered with updateViaCache:"none" so a new sw.js is always fetched from the network; update is checked on every return to the app.
