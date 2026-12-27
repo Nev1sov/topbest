@@ -1758,6 +1758,52 @@ function openExport(fmt) {
     const go = el('button', 'btn pri full', ic('down') + (f === 'wav' ? T('Render audio', 'Создать аудио') : f === 'mp3' ? T('Create MP3', 'Создать MP3') : T('Create MIDI file', 'Создать MIDI-файл'))); body.appendChild(go);
     go.onclick = async () => {
       if (secs > 600) return toast(T('Too long (max 10 minutes)', 'Слишком длинно (максимум 10 минут)'));
+      
+      // BARGY Rewarded Ads integration.
+      // Require a completed rewarded ad when the Android bridge is ready.
+      // Regular browser users can continue exporting normally.
+      const nativeBridge = window.__bargyNativeBridge;
+
+      if (
+        nativeBridge &&
+        typeof nativeBridge.isReady === 'function' &&
+        nativeBridge.isReady()
+      ) {
+        if (typeof nativeBridge.requestRewardedAd !== 'function') {
+          return toast(
+            T('Rewarded ads are unavailable. Try again later.',
+              'Реклама недоступна. Попробуй позже.')
+          );
+        }
+
+        const originalButtonHTML = go.innerHTML;
+
+        go.disabled = true;
+        go.textContent = T(
+          'Waiting for rewarded ad...',
+          'Ожидание рекламы...'
+        );
+
+        let adResult = null;
+
+        try {
+          adResult = await nativeBridge.requestRewardedAd();
+        } catch (error) {
+          console.error('BARGY: Rewarded ad request failed.', error);
+        }
+
+        go.disabled = false;
+        go.innerHTML = originalButtonHTML;
+
+        if (!adResult || adResult.earned !== true) {
+          toast(
+            T('Ad not completed. Export cancelled.',
+              'Реклама не завершена. Экспорт отменён.')
+          );
+          return;
+        }
+      }
+
       try {
         let blob, name, type; if (f === 'mid') { blob = encodeMidi(P, mode, reps); name = fileName() + '.mid'; type = 'audio/midi'; }
         else { body.innerHTML = ''; body.appendChild(el('p', null, T('Rendering…', 'Рендеринг…'))); body.appendChild(el('div', 'prog', '<i></i>')); await new Promise(r => setTimeout(r, 60)); const buf = await renderAudio(P, mode, reps); if (f === 'mp3') { const pg = body.querySelector('p'); pg.textContent = T('Encoding MP3…', 'Кодирую MP3…'); const bar = body.querySelector('.prog i'); try { blob = await encodeMp3(buf, kbps, x => { if (bar) bar.style.width = (x * 100 | 0) + '%'; }); } catch (e) { throw new Error(e && e.message === 'offline' ? T('MP3 needs internet once to download the encoder. Connect and try again, or export WAV.', 'Для MP3 один раз нужен интернет — загрузить кодек. Подключись и повтори, либо экспортируй WAV.') : T('MP3 encoder failed to load. Export WAV instead.', 'Не удалось загрузить MP3-кодек. Экспортируй WAV.')); } name = fileName() + '.mp3'; type = 'audio/mpeg'; } else { blob = encodeWav(buf, true); name = fileName() + '.wav'; type = 'audio/wav'; } }
