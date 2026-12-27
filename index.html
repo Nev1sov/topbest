@@ -1974,18 +1974,24 @@ boot();
   
 
 
+
 <script>
 (() => {
     const APP_ORIGIN = 'android-app://nev1sov.github.io';
 
+    const ANDROID_PACKAGE =
+        'io.github.nev1sov.bargybeatstudio';
+
     let nativePort = null;
     let handshakeReady = false;
     let ackTimer = null;
+    let activeRewardRequest = null;
 
     const messageListeners = new Set();
 
     function parseMessage(data) {
         if (data && typeof data === 'object') return data;
+
         if (typeof data === 'string') {
             try {
                 return JSON.parse(data);
@@ -1993,6 +1999,7 @@ boot();
                 console.warn('BARGY: Invalid native message.');
             }
         }
+
         return null;
     }
 
@@ -2004,8 +2011,6 @@ boot();
                 ? message
                 : JSON.stringify(message);
 
-            if (typeof payload !== 'string') return false;
-
             nativePort.postMessage(payload);
             return true;
         } catch (error) {
@@ -2014,12 +2019,134 @@ boot();
         }
     }
 
-    // Public bridge for future native features, including rewarded ads.
+    function createRequestId() {
+        if (
+            window.crypto &&
+            typeof window.crypto.randomUUID === 'function'
+        ) {
+            return window.crypto.randomUUID();
+        }
+
+        return Date.now().toString(36) + '-' +
+            Math.random().toString(36).slice(2);
+    }
+
+    function requestRewardedAd() {
+        if (!handshakeReady || !nativePort) {
+            return Promise.resolve({
+                supported: false,
+                earned: false,
+                status: 'bridge_not_ready'
+            });
+        }
+
+        if (activeRewardRequest) {
+            return Promise.resolve({
+                supported: true,
+                earned: false,
+                status: 'busy'
+            });
+        }
+
+        const requestId = createRequestId();
+
+        activeRewardRequest = requestId;
+
+        return new Promise((resolve) => {
+            let completed = false;
+            let timeout = null;
+
+            function finish(result) {
+                if (completed) return;
+
+                completed = true;
+
+                if (timeout !== null) {
+                    clearTimeout(timeout);
+                }
+
+                messageListeners.delete(onResult);
+
+                if (activeRewardRequest === requestId) {
+                    activeRewardRequest = null;
+                }
+
+                resolve(result);
+            }
+
+            function onResult(response) {
+                if (
+                    response.type !== 'bargy_rewarded_result' ||
+                    response.requestId !== requestId
+                ) {
+                    return;
+                }
+
+                finish({
+                    supported: true,
+                    earned:
+                        response.status === 'earned' &&
+                        response.earned === true,
+                    status: response.status,
+                    amount: response.amount || 0,
+                    rewardType: response.rewardType || '',
+                    message: response.message || ''
+                });
+            }
+
+            messageListeners.add(onResult);
+
+            timeout = setTimeout(() => {
+                finish({
+                    supported: true,
+                    earned: false,
+                    status: 'timeout'
+                });
+            }, 180000);
+
+            try {
+                const intentUrl =
+                    'intent://rewarded?requestId=' +
+                    encodeURIComponent(requestId) +
+                    '#Intent;' +
+                    'scheme=bargybeat;' +
+                    'package=' + ANDROID_PACKAGE + ';' +
+                    'action=android.intent.action.VIEW;' +
+                    'category=android.intent.category.BROWSABLE;' +
+                    'end';
+
+                const link = document.createElement('a');
+                link.href = intentUrl;
+                link.style.display = 'none';
+
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+
+            } catch (error) {
+                console.error(
+                    'BARGY: Could not launch rewarded Activity.',
+                    error
+                );
+
+                finish({
+                    supported: true,
+                    earned: false,
+                    status: 'launch_failed'
+                });
+            }
+        });
+    }
+
     window.__bargyNativeBridge = {
         isReady: () => handshakeReady,
         send: sendToNative,
+        requestRewardedAd: requestRewardedAd,
+
         onMessage: (callback) => {
-            if (typeof callback !== 'function') return () => {};
+            if (typeof callback !== 'function') {
+                return () => {};
+            }
 
             messageListeners.add(callback);
 
@@ -2050,6 +2177,8 @@ boot();
             ) {
                 handshakeReady = true;
                 clearTimeout(ackTimer);
+
+                console.log('BARGY: Native bridge ready.');
                 return;
             }
 
@@ -2057,7 +2186,10 @@ boot();
                 try {
                     callback(response);
                 } catch (error) {
-                    console.error('BARGY: Native message handler failed.', error);
+                    console.error(
+                        'BARGY: Native message handler failed.',
+                        error
+                    );
                 }
             });
         };
@@ -2083,7 +2215,10 @@ boot();
             }, 8000);
 
         } catch (error) {
-            console.error('BARGY: Failed to initialize native connection.', error);
+            console.error(
+                'BARGY: Failed to initialize native connection.',
+                error
+            );
         }
     }, true);
 })();
