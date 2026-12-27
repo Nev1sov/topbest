@@ -1974,7 +1974,148 @@ boot();
   <script>
 (() => {
     const APP_ORIGIN = 'https://nev1sov.github.io';
+
     let nativePort = null;
+    let ackTimer = null;
+    let ackReceived = false;
+
+    const panel = document.createElement('div');
+
+    panel.style.cssText = `
+        position:fixed;
+        z-index:999999;
+        left:8px;
+        right:8px;
+        bottom:calc(72px + env(safe-area-inset-bottom, 0px));
+        max-width:520px;
+        margin:auto;
+        padding:13px 16px;
+        border-radius:12px;
+        background:#334155;
+        color:white;
+        font:600 13px Arial,sans-serif;
+        text-align:center;
+        box-shadow:0 4px 16px rgba(0,0,0,.4);
+        pointer-events:none;
+    `;
+
+    function status(message, color) {
+        panel.textContent = message;
+        panel.style.background = color || '#334155';
+    }
+
+    document.body.appendChild(panel);
+
+    status('STEP 0: Web page loaded. Waiting for Android...');
+
+    window.addEventListener('message', (event) => {
+        let message;
+
+        try {
+            message = JSON.parse(event.data);
+        } catch (error) {
+            return;
+        }
+
+        if (!message || message.type !== 'bargy_native_ready') {
+            return;
+        }
+
+        if (event.origin !== APP_ORIGIN) {
+            status(
+                'ERROR: Wrong origin: ' + event.origin,
+                '#b45309'
+            );
+            return;
+        }
+
+        const port = event.ports && event.ports[0];
+
+        if (!port) {
+            status(
+                'ERROR: Native message received, but no port!',
+                '#b45309'
+            );
+            return;
+        }
+
+        nativePort = port;
+
+        status(
+            'STEP 1: Android message received. Port connected.',
+            '#b45309'
+        );
+
+        port.onmessage = (nativeEvent) => {
+            let response;
+
+            try {
+                response = JSON.parse(nativeEvent.data);
+            } catch (error) {
+                status('ERROR: Invalid message from Android.', '#b45309');
+                return;
+            }
+
+            if (response.type === 'bargy_native_ack') {
+                ackReceived = true;
+                clearTimeout(ackTimer);
+
+                status(
+                    'SUCCESS: Android connection established!',
+                    '#15803d'
+                );
+                return;
+            }
+
+            status(
+                'MESSAGE RECEIVED: ' + response.type,
+                '#b45309'
+            );
+        };
+
+        port.onmessageerror = () => {
+            status('ERROR: Message channel error.', '#b45309');
+        };
+
+        if (typeof port.start === 'function') {
+            port.start();
+        }
+
+        try {
+            port.postMessage(JSON.stringify({
+                type: 'bargy_web_ready',
+                version: 1
+            }));
+
+            status(
+                'STEP 2: Web response sent. Waiting for Android ACK...',
+                '#b45309'
+            );
+
+            ackTimer = setTimeout(() => {
+                if (!ackReceived) {
+                    status(
+                        'ERROR: Web response sent, but no Android ACK received.',
+                        '#b45309'
+                    );
+                }
+            }, 8000);
+
+        } catch (error) {
+            status('ERROR: Could not send web response.', '#b45309');
+        }
+    });
+
+    setTimeout(() => {
+        if (!nativePort) {
+            status(
+                'WAITING: No Android message received after 15 seconds.',
+                '#b45309'
+            );
+        }
+    }, 15000);
+})();
+</script>
 
     window.addEventListener('message', (event) => {
         if (event.origin !== APP_ORIGIN) return;
