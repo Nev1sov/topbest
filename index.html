@@ -1759,21 +1759,29 @@ function openExport(fmt) {
     go.onclick = async () => {
       if (secs > 600) return toast(T('Too long (max 10 minutes)', 'Слишком длинно (максимум 10 минут)'));
       
+      
       // BARGY Rewarded Ads integration.
-      // Require a completed rewarded ad when the Android bridge is ready.
-      // Regular browser users can continue exporting normally.
-      const nativeBridge = window.__bargyNativeBridge;
+      // Android TWA requires a completed rewarded ad.
+      // Ordinary browsers and iOS remain unaffected.
 
-      if (
-        nativeBridge &&
-        typeof nativeBridge.isReady === 'function' &&
-        nativeBridge.isReady()
-      ) {
-        if (typeof nativeBridge.requestRewardedAd !== 'function') {
-          return toast(
-            T('Rewarded ads are unavailable. Try again later.',
-              'Реклама недоступна. Попробуй позже.')
+      const isBargyAndroid =
+        new URLSearchParams(window.location.search)
+          .get('bargy_twa') === '1';
+
+      if (isBargyAndroid) {
+        const nativeBridge = window.__bargyNativeBridge;
+
+        if (
+          !nativeBridge ||
+          typeof nativeBridge.isReady !== 'function' ||
+          !nativeBridge.isReady() ||
+          typeof nativeBridge.requestRewardedAd !== 'function'
+        ) {
+          toast(
+            T('Native connection is not ready. Please try again.',
+              'Соединение с приложением не готово. Попробуй ещё раз.')
           );
+          return;
         }
 
         const originalButtonHTML = go.innerHTML;
@@ -1790,10 +1798,10 @@ function openExport(fmt) {
           adResult = await nativeBridge.requestRewardedAd();
         } catch (error) {
           console.error('BARGY: Rewarded ad request failed.', error);
+        } finally {
+          go.disabled = false;
+          go.innerHTML = originalButtonHTML;
         }
-
-        go.disabled = false;
-        go.innerHTML = originalButtonHTML;
 
         if (!adResult || adResult.earned !== true) {
           toast(
@@ -1803,6 +1811,7 @@ function openExport(fmt) {
           return;
         }
       }
+
 
       try {
         let blob, name, type; if (f === 'mid') { blob = encodeMidi(P, mode, reps); name = fileName() + '.mid'; type = 'audio/midi'; }
