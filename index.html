@@ -1771,19 +1771,48 @@ function openExport(fmt) {
       if (isBargyAndroid) {
         const nativeBridge = window.__bargyNativeBridge;
 
-        if (
-          !nativeBridge ||
-          typeof nativeBridge.isReady !== 'function' ||
-          !nativeBridge.isReady() ||
-          typeof nativeBridge.requestRewardedAd !== 'function'
-        ) {
-          toast(
-            T('Native connection is not ready. Please try again.',
-              'Соединение с приложением не готово. Попробуй ещё раз.')
-          );
-          return;
-        }
+const bridgePresent = !!nativeBridge;
 
+const hasReadyCheck =
+  bridgePresent &&
+  typeof nativeBridge.isReady === 'function';
+
+const bridgeReady =
+  hasReadyCheck && nativeBridge.isReady();
+
+const hasRewardedMethod =
+  bridgePresent &&
+  typeof nativeBridge.requestRewardedAd === 'function';
+
+let bridgeProblem = 'none';
+
+if (!bridgePresent) {
+  bridgeProblem = 'bridge_missing';
+} else if (!hasReadyCheck) {
+  bridgeProblem = 'isReady_missing';
+} else if (!bridgeReady) {
+  bridgeProblem = 'handshake_not_ready';
+} else if (!hasRewardedMethod) {
+  bridgeProblem = 'requestRewardedAd_missing';
+}
+
+console.warn('BARGY BRIDGE DIAGNOSTIC:', {
+  bridgePresent,
+  hasReadyCheck,
+  bridgeReady,
+  hasRewardedMethod,
+  currentUrl: window.location.href
+});
+
+if (bridgeProblem !== 'none') {
+  toast(
+    T(
+      'Connection error: ' + bridgeProblem,
+      'Ошибка соединения: ' + bridgeProblem
+    )
+  );
+  return;
+}
         const originalButtonHTML = go.innerHTML;
 
         go.disabled = true;
