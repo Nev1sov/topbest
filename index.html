@@ -2239,72 +2239,83 @@ boot();
     };
 
     window.addEventListener('message', (event) => {
-        if (event.origin !== APP_ORIGIN || nativePort) return;
+    if (event.origin !== APP_ORIGIN) return;
 
-        const port = event.ports && event.ports[0];
+    const port = event.ports && event.ports[0];
+    if (!port) return;
 
-        if (!port) {
-            console.warn('BARGY: Android MessagePort is missing.');
+    if (nativePort === port) return;
+
+    // Принимаем новый канал, даже если старый уже существовал.
+    if (nativePort && nativePort !== port) {
+        try {
+            nativePort.onmessage = null;
+            nativePort.close();
+        } catch (error) {
+            console.warn('BARGY: Could not close old MessagePort.', error);
+        }
+    }
+
+    nativePort = port;
+    handshakeReady = false;
+    clearTimeout(ackTimer);
+
+    port.onmessage = (nativeEvent) => {
+        if (nativePort !== port) return;
+
+        const response = parseMessage(nativeEvent.data);
+        if (!response) return;
+
+        if (
+            response.type === 'bargy_native_ack' &&
+            response.version === 1
+        ) {
+            handshakeReady = true;
+            clearTimeout(ackTimer);
+
+            console.log('BARGY: Native bridge ready.');
             return;
         }
 
-        nativePort = port;
-
-        port.onmessage = (nativeEvent) => {
-            const response = parseMessage(nativeEvent.data);
-
-            if (!response) return;
-
-            if (
-                response.type === 'bargy_native_ack' &&
-                response.version === 1
-            ) {
-                handshakeReady = true;
-                clearTimeout(ackTimer);
-
-                console.log('BARGY: Native bridge ready.');
-                return;
+        messageListeners.forEach((callback) => {
+            try {
+                callback(response);
+            } catch (error) {
+                console.error(
+                    'BARGY: Native message handler failed.',
+                    error
+                );
             }
+        });
+    };
 
-            messageListeners.forEach((callback) => {
-                try {
-                    callback(response);
-                } catch (error) {
-                    console.error(
-                        'BARGY: Native message handler failed.',
-                        error
-                    );
-                }
-            });
-        };
+    port.onmessageerror = () => {
+        console.warn('BARGY: MessagePort decoding error.');
+    };
 
-        port.onmessageerror = () => {
-            console.warn('BARGY: MessagePort decoding error.');
-        };
+    if (typeof port.start === 'function') {
+        port.start();
+    }
 
-        if (typeof port.start === 'function') {
-            port.start();
-        }
+    try {
+        port.postMessage(JSON.stringify({
+            type: 'bargy_web_ready',
+            version: 1
+        }));
 
-        try {
-            port.postMessage(JSON.stringify({
-                type: 'bargy_web_ready',
-                version: 1
-            }));
+        ackTimer = setTimeout(() => {
+            if (!handshakeReady) {
+                console.warn('BARGY: Android ACK was not received.');
+            }
+        }, 8000);
 
-            ackTimer = setTimeout(() => {
-                if (!handshakeReady) {
-                    console.warn('BARGY: Android ACK was not received.');
-                }
-            }, 8000);
-
-        } catch (error) {
-            console.error(
-                'BARGY: Failed to initialize native connection.',
-                error
-            );
-        }
-    }, true);
+    } catch (error) {
+        console.error(
+            'BARGY: Failed to initialize native connection.',
+            error
+        );
+    }
+}, true);
 })();
 </script>
 
