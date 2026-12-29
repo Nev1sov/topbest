@@ -2308,7 +2308,167 @@ boot();
 })();
 </script>
 
+<script>
+(() => {
+    if (new URLSearchParams(location.search).get('bargy_twa') !== '1') return;
 
+    const candidates = [
+        'android-app://nev1sov.github.io',
+        'https://nev1sov.github.io'
+    ];
+
+    const logs = [];
+    const trackedPorts = new WeakSet();
+    let output;
+    let windowMessages = 0;
+    let lastBridgeState = '';
+
+    function log(label, details) {
+        let line = new Date().toLocaleTimeString() + ' ' + label;
+
+        if (details !== undefined) {
+            line += ' | ' + JSON.stringify(details);
+        }
+
+        logs.push(line);
+        if (logs.length > 35) logs.shift();
+
+        console.log('BARGY DIAGNOSTIC:', line);
+
+        if (output) {
+            output.textContent = logs.join('\n');
+            output.scrollTop = output.scrollHeight;
+        }
+    }
+
+    const panel = document.createElement('div');
+
+    panel.style.cssText =
+        'position:fixed;top:8px;left:8px;right:8px;' +
+        'z-index:2147483647;background:#101827;color:white;' +
+        'padding:12px;border:1px solid #64748b;border-radius:10px;' +
+        'font:12px monospace;box-shadow:0 4px 15px #0008;';
+
+    const header = document.createElement('div');
+    header.style.cssText =
+        'display:flex;justify-content:space-between;gap:8px;';
+
+    const title = document.createElement('b');
+    title.textContent = 'BARGY CONNECTION DIAGNOSTICS';
+
+    const copy = document.createElement('button');
+    copy.textContent = 'COPY';
+
+    copy.onclick = () => {
+        navigator.clipboard.writeText(logs.join('\n'))
+            .then(() => log('Copied diagnostics'))
+            .catch(() => log('Copy failed; take screenshot'));
+    };
+
+    const hide = document.createElement('button');
+    hide.textContent = 'HIDE';
+
+    header.append(title, copy, hide);
+
+    output = document.createElement('pre');
+    output.style.cssText =
+        'max-height:30vh;overflow:auto;white-space:pre-wrap;' +
+        'overflow-wrap:anywhere;color:#a7f3d0;margin:10px 0 0;';
+
+    hide.onclick = () => {
+        output.hidden = !output.hidden;
+        copy.hidden = output.hidden;
+        hide.textContent = output.hidden ? 'SHOW' : 'HIDE';
+    };
+
+    panel.append(header, output);
+    document.body.appendChild(panel);
+
+    log('DIAGNOSTICS STARTED', {
+        url: location.href,
+        expectedOrigins: candidates
+    });
+
+    function attachPort(port) {
+        if (!port || trackedPorts.has(port)) return;
+
+        trackedPorts.add(port);
+
+        log('OBSERVING MESSAGE PORT');
+
+        port.addEventListener('message', event => {
+            let data = event.data;
+
+            try {
+                if (typeof data === 'string') data = JSON.parse(data);
+            } catch (e) {}
+
+            log('PORT MESSAGE RECEIVED', data);
+
+            if (data && data.type === 'bargy_native_ack') {
+                log('SUCCESS: NATIVE ACK OBSERVED');
+            }
+        });
+
+        port.addEventListener('messageerror', () => {
+            log('ERROR: PORT MESSAGE DECODING FAILED');
+        });
+
+        if (port.start) port.start();
+    }
+
+    window.addEventListener('message', event => {
+        windowMessages++;
+
+        const origin = event.origin || '(empty)';
+
+        log('WINDOW MESSAGE RECEIVED', {
+            actualOrigin: origin,
+            matchesAndroidOrigin:
+                origin === candidates[0],
+            matchesHttpsOrigin:
+                origin === candidates[1],
+            ports: event.ports ? event.ports.length : 0,
+            sourceIsWindow: event.source === window,
+            data: String(event.data).slice(0, 200)
+        });
+
+        if (event.ports && event.ports[0]) {
+            attachPort(event.ports[0]);
+        }
+    });
+
+    setInterval(() => {
+        const bridge = window.__bargyNativeBridge;
+
+        const state = !bridge
+            ? 'BRIDGE MISSING'
+            : typeof bridge.isReady !== 'function'
+                ? 'isReady MISSING'
+                : bridge.isReady()
+                    ? 'HANDSHAKE READY'
+                    : 'BRIDGE PRESENT, HANDSHAKE NOT READY';
+
+        if (state !== lastBridgeState) {
+            lastBridgeState = state;
+            log('BRIDGE STATE', state);
+        }
+    }, 500);
+
+    setTimeout(() => {
+        if (windowMessages === 0) {
+            log('RESULT: NO WINDOW MESSAGE RECEIVED AFTER 12 SECONDS');
+        }
+    }, 12000);
+
+    setTimeout(() => {
+        const bridge = window.__bargyNativeBridge;
+        if (!bridge || !bridge.isReady()) {
+            log('RESULT: HANDSHAKE STILL NOT READY AFTER 12 SECONDS');
+        }
+    }, 12000);
+})();
+</script>
   
 <script>
 // Service worker: registered with updateViaCache:"none" so a new sw.js is always fetched from the network; update is checked on every return to the app.
